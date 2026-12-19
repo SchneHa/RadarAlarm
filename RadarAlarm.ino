@@ -1,6 +1,6 @@
 // --------------------------------------------------------------
 // RadarAlarm
-// nach einer Idee von Jaysys, see: https://www.instructables.com/Radar-Based-Home-Security-System-Using-RD-03D-and-
+// nach einer Idee von Nick Kiprotich, see: https://www.instructables.com/Radar-Based-Home-Security-System-Using-RD-03D-and-
 // korrigiert und verbessert von Hans Schneider
 // V1.1, 20261219
 // Board: ESP32C6 Dev Module
