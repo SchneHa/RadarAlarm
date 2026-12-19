@@ -1,5 +1,6 @@
 # RadarAlarm
 Radar based security system using a RD-03D sensor and a ESP32C6 board
+
 Herkömmliche Sicherheitssysteme für den Heimbereich weisen einen entscheidenden Schwachpunkt auf. PIR-Sensoren (Passiv-Infrarot-Sensoren) – das Herzstück der meisten Sicherheitssysteme – sind dafür bekannt, dass sie häufig Fehlalarme auslösen. Diese können durch Haustiere, sich bewegende Vorhänge, Temperaturschwankungen oder sogar durch einfallendes Sonnenlicht verursacht werden. Zudem sind sie in ihrer Reichweite begrenzt und lassen sich leicht von langsam agierenden Eindringlingen oder Personen in dicker Kleidung täuschen, die ihre Körperwärme verbirgt.
 
 Hier kommt die Radartechnologie ins Spiel – dasselbe Prinzip, das auch im militärischen Bereich und bei autonomen Fahrzeugen eingesetzt wird. Im Gegensatz zu PIR-Sensoren, die auf Wärmesignaturen reagieren, erfasst Radar aktiv Bewegungen, Entfernungen und sogar Geschwindigkeiten – und das mit millimetergenauer Präzision.
