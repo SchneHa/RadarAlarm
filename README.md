@@ -9,4 +9,4 @@ Genau hier setzt mein System an. Durch die Kombination des präzisen mmWave-Rada
 
 Das System wurde ursprünglich veröffentlicht von Nickson Kiprotich (tech_nickk) unter https://www.hackster.io/tech_nickk/radar-based-home-security-system-using-rd-03d-and-esp32-c6-72fd6e bzw. https://www.instructables.com/Radar-Based-Home-Security-System-Using-RD-03D-and-
 
-Ich habe viele Verbesserungen bzw. Fehlerkorrekturen eingearbeitet, so dass der Arduino Sketch nun weitgehend fehlerfrei läuft. Zur technischen Ausführung und zum Download der Gehäusedateien siehe unter den angegebenen Webseiten.
+Ich habe viele Verbesserungen bzw. Fehlerkorrekturen eingearbeitet, so dass der Arduino Sketch nun weitgehend fehlerfrei läuft. Zur technischen Ausführung siehe unter den angegebenen Webseiten.
