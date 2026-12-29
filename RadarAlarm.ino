@@ -3,8 +3,8 @@
 // nach einer Idee von Nick Kiprotich, see: https://www.instructables.com/Radar-Based-Home-Security-System-Using-RD-03D-and-
 // bzw. https://www.hackster.io/tech_nickk/radar-based-home-security-system-using-rd-03d-and-esp32-c6-72fd6e
 // korrigiert und verbessert von Hans Schneider
-// V1.1, 20261219
-// Board: ESP32C6 Dev Module
+// V1.2, 20261229
+// Board: DFRobot Beetle ESP32-C6
 // Radar Module: RD-03D
 // --------------------------------------------------------------
 
