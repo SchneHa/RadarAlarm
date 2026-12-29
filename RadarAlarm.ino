@@ -33,7 +33,13 @@ const char* password = "YOUR PASSWORD";
 
 // Hardware pins
 const int buzzerPin = 7;
-const int ledPin = 8;     // Built-in LED
+const int ledPin = 15;    // Built-in LED (Beetle ESP32-C6: GPIO15)
+
+// Radar-UART-Pins: hier an die tatsaechliche Verdrahtung anpassen.
+// Radar-TX -> RADAR_RX_PIN, Radar-RX -> RADAR_TX_PIN
+// Beetle ESP32-C6 Pads "RX"/"TX" = GPIO17/GPIO16 (wie im DFRobot-Projekt)
+const int RADAR_RX_PIN = 17;
+const int RADAR_TX_PIN = 16;
 const int ledRPin = 21;   // Red LED
 const int ledGPin = 22;   // Green LED
 const int ledBPin = 23;   // Blue LED
@@ -75,9 +81,17 @@ String getMainHTML();
 
 void setup() {
   Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+  // USB-CDC (ESP32-C3/C6/S3): nicht blockieren, wenn kein serieller Monitor offen ist
+  Serial.setTxTimeoutMs(0);
+#endif
   delay(1000);
-  Serial1.begin(256000, SERIAL_8N1, 2, 1); // RX=GPIO2, TX=GPIO1
-  delay(1000);
+  // Radar-UART: Puffer vergroessern und GENAU EINMAL mit festen Pins starten.
+  // radar.begin() wird bewusst NICHT aufgerufen, weil es Serial1 ein zweites
+  // Mal ohne Pin-Angabe starten wuerde.
+  Serial1.setRxBufferSize(1024);
+  Serial1.begin(256000, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
+  delay(500);
 
   // Initialize pins
   pinMode(buzzerPin, OUTPUT);
@@ -86,9 +100,7 @@ void setup() {
   pinMode(ledGPin, OUTPUT);
   pinMode(ledBPin, OUTPUT);
 
-  // Initialize radar
-  radar.begin();
-  Serial.println("Radar Sensor Started");
+  Serial.printf("Radar Sensor Started (RX=GPIO%d, TX=GPIO%d)\n", RADAR_RX_PIN, RADAR_TX_PIN);
 
   // Startzustand nach Stromausfall festlegen
   prefs.begin("radaralarm", false);
@@ -131,9 +143,17 @@ void loop() {
     targetDetected = (currentTarget.distance > 0 &&
                       currentTarget.distance <= config.detectionDistance);
 
-    Serial.print("Distance: "); Serial.print(currentTarget.distance);
-    Serial.print("mm, Angle: "); Serial.print(currentTarget.angle);
-    Serial.print("°, Target: "); Serial.println(targetDetected ? "YES" : "NO");
+    // Nur bei Aenderung oder einmal pro Sekunde ausgeben (bremst sonst die Schleife)
+    static bool lastPrinted = false;
+    static unsigned long lastPrintTime = 0;
+    if (targetDetected != lastPrinted || millis() - lastPrintTime >= 1000) {
+      lastPrinted = targetDetected;
+      lastPrintTime = millis();
+      Serial.printf("Distance: %d mm, Angle: %d deg, Target: %s, armed=%d, alarm=%d, latched=%d\n",
+                    (int)currentTarget.distance, (int)currentTarget.angle,
+                    targetDetected ? "YES" : "NO",
+                    config.armed, config.alarmActive, alarmLatched);
+    }
   }
 
   // Handle alarm logic
@@ -228,8 +248,13 @@ void setupWebServer() {
   server.on("/api/status", HTTP_GET, handleGetStatus);
   server.on("/api/config", HTTP_POST, handleSetConfig);
   server.on("/api/config", HTTP_GET, handleGetConfig);
-  server.on("/api/arm", HTTP_POST, handleArmDisarm);
-  server.on("/api/stop-alarm", HTTP_POST, handleStopAlarm);
+  // HTTP_ANY: auch per Browser-Adresszeile testbar, z. B. /api/stop-alarm oder /api/arm?armed=0
+  server.on("/api/arm", HTTP_ANY, handleArmDisarm);
+  server.on("/api/stop-alarm", HTTP_ANY, handleStopAlarm);
+  server.onNotFound([]() {
+    Serial.printf("404: %s\n", server.uri().c_str());
+    server.send(404, "application/json", "{\"error\":\"not found\"}");
+  });
   server.on("/api/radar-data", HTTP_GET, handleGetRadarData);
 
   // Enable CORS
@@ -262,27 +287,60 @@ void handleGetConfig() {
   server.send(200, "application/json", response);
 }
 
+// Liest einen Parameter wahlweise als Formular-/URL-Parameter oder aus einem JSON-Body
+bool readLongArg(const char* key, long &out) {
+  if (server.hasArg(key)) {
+    out = server.arg(key).toInt();
+    return true;
+  }
+  if (server.hasArg("plain")) {
+    StaticJsonDocument<256> doc;
+    if (!deserializeJson(doc, server.arg("plain")) && !doc[key].isNull()) {
+      if (doc[key].is<bool>()) out = doc[key].as<bool>() ? 1 : 0;
+      else out = doc[key].as<long>();
+      return true;
+    }
+  }
+  return false;
+}
+
+bool readBoolArg(const char* key, bool &out) {
+  if (server.hasArg(key)) {
+    String v = server.arg(key);
+    v.toLowerCase();
+    out = (v == "1" || v == "true" || v == "on");
+    return true;
+  }
+  long v;
+  if (readLongArg(key, v)) {
+    out = (v != 0);
+    return true;
+  }
+  return false;
+}
+
 void handleSetConfig() {
-  if (!server.hasArg("plain")) {
-    server.send(400, "application/json", "{\"error\":\"Invalid request\"}");
-    return;
+  bool changed = false;
+  long l;
+  bool b;
+
+  if (readLongArg("detectionDistance", l)) {
+    config.detectionDistance = constrain(l, 100L, 8000L);
+    changed = true;
+  }
+  if (readLongArg("alarmDuration", l)) {
+    config.alarmDuration = (unsigned long)constrain(l, 1000L, 300000L);
+    changed = true;
+  }
+  if (readBoolArg("systemEnabled", b)) {
+    config.systemEnabled = b;
+    changed = true;
   }
 
-  StaticJsonDocument<200> doc;
-  if (deserializeJson(doc, server.arg("plain"))) {
-    server.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+  if (!changed) {
+    Serial.println("Config: no valid parameter received");
+    server.send(400, "application/json", "{\"error\":\"No valid parameter\"}");
     return;
-  }
-
-  if (doc["detectionDistance"].is<int>()) {
-    config.detectionDistance = constrain(doc["detectionDistance"].as<int>(), 100, 8000);
-  }
-  if (doc["alarmDuration"].is<long>()) {
-    long d = constrain(doc["alarmDuration"].as<long>(), 1000L, 300000L);
-    config.alarmDuration = (unsigned long)d;
-  }
-  if (doc["systemEnabled"].is<bool>()) {
-    config.systemEnabled = doc["systemEnabled"].as<bool>();
   }
 
   Serial.printf("Config: distance=%d mm, duration=%lu ms, enabled=%d\n",
@@ -291,18 +349,14 @@ void handleSetConfig() {
 }
 
 void handleArmDisarm() {
-  if (!server.hasArg("plain")) {
-    server.send(400, "application/json", "{\"error\":\"Invalid request\"}");
-    return;
-  }
-
-  StaticJsonDocument<100> doc;
-  if (deserializeJson(doc, server.arg("plain")) || !doc["armed"].is<bool>()) {
+  bool armed;
+  if (!readBoolArg("armed", armed)) {
+    Serial.println("Arm: missing parameter");
     server.send(400, "application/json", "{\"error\":\"Missing armed parameter\"}");
     return;
   }
 
-  config.armed = doc["armed"].as<bool>();
+  config.armed = armed;
   config.alarmActive = false;   // Stop any active alarm
   // Ist beim Scharfschalten schon jemand im Bereich, wird kein Alarm ausgeloest.
   // Erst wenn der Bereich 2 s frei war und dann wieder jemand eintritt.
@@ -312,12 +366,15 @@ void handleArmDisarm() {
   if (powerOnMode == POWERON_LAST_STATE && prefs.getBool("armed", false) != config.armed) {
     prefs.putBool("armed", config.armed);   // nur bei Aenderung schreiben (Flash schonen)
   }
+  Serial.printf("System %s via web\n", config.armed ? "ARMED" : "DISARMED");
   server.send(200, "application/json", "{\"success\":true}");
 }
 
 void handleStopAlarm() {
   config.alarmActive = false;
   alarmLatched = true;          // Kein Neustart, solange das Ziel noch da ist
+  lastTargetSeen = millis();
+  digitalWrite(buzzerPin, LOW);
   Serial.println("Alarm stopped via web");
   server.send(200, "application/json", "{\"success\":true}");
 }
@@ -612,7 +669,11 @@ String getMainHTML() {
 
                     systemConfig = data;
                 })
-                .catch(() => {});
+                .catch(err => {
+                    // Sichtbar machen, wenn der ESP nicht (rechtzeitig) antwortet
+                    document.getElementById('statusIndicator').className = 'status-indicator alarm';
+                    document.getElementById('statusText').textContent = 'No connection to ESP (' + err.message + ')';
+                });
         }
 
         function updateRadarData() {
@@ -626,7 +687,9 @@ String getMainHTML() {
 
                     updateRadarDisplay(data);
                 })
-                .catch(() => {});
+                .catch(err => {
+                    document.getElementById('detectionStatus').textContent = 'no data';
+                });
         }
 
         function updateRadarDisplay(data) {
@@ -650,6 +713,22 @@ String getMainHTML() {
             }
         }
 
+        function post(url, params) {
+            return fetch(url, {
+                method: 'POST',
+                body: new URLSearchParams(params || {})
+            })
+            .then(r => {
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                return r.json();
+            })
+            .then(data => { updateStatus(); return data; })
+            .catch(err => {
+                alert('Command failed: ' + url + ' (' + err.message + ')');
+                throw err;
+            });
+        }
+
         function updateConfig() {
             const distance = parseInt(document.getElementById('detectionDistance').value, 10);
             const seconds = parseInt(document.getElementById('alarmDuration').value, 10);
@@ -659,39 +738,23 @@ String getMainHTML() {
                 return;
             }
 
-            fetch('/api/config', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    detectionDistance: distance,
-                    alarmDuration: seconds * 1000
-                })
-            })
-            .then(response => response.json())
-            .then(data => {
+            post('/api/config', {
+                detectionDistance: distance,
+                alarmDuration: seconds * 1000
+            }).then(data => {
                 if (data.success) {
                     dirty.detectionDistance = false;
                     dirty.alarmDuration = false;
                     document.activeElement && document.activeElement.blur();
-                    updateStatus();
                     alert('Configuration updated successfully!');
                 }
-            });
+            }).catch(() => {});
         }
 
-        function post(url, body) {
-            const opts = { method: 'POST' };
-            if (body !== undefined) {
-                opts.headers = { 'Content-Type': 'application/json' };
-                opts.body = JSON.stringify(body);
-            }
-            return fetch(url, opts).then(() => updateStatus());
-        }
-
-        function armSystem()    { post('/api/arm', { armed: true }); }
-        function disarmSystem() { post('/api/arm', { armed: false }); }
-        function stopAlarm()    { post('/api/stop-alarm', {}); }
-        function toggleSystem() { post('/api/config', { systemEnabled: !systemConfig.systemEnabled }); }
+        function armSystem()    { post('/api/arm', { armed: 1 }).catch(() => {}); }
+        function disarmSystem() { post('/api/arm', { armed: 0 }).catch(() => {}); }
+        function stopAlarm()    { post('/api/stop-alarm').catch(() => {}); }
+        function toggleSystem() { post('/api/config', { systemEnabled: systemConfig.systemEnabled ? 0 : 1 }).catch(() => {}); }
 
         setInterval(() => {
             updateStatus();
